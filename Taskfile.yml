@@ -1,0 +1,39 @@
+version: '3'
+
+tasks:
+  fmt:
+    desc: Format code
+    cmd: golangci-lint fmt
+  lint:
+    desc: Run linters
+    cmd: golangci-lint run
+  lint-fix:
+    desc: Run linters with autofix
+    cmd: golangci-lint run --fix
+  test:
+    desc: Run tests
+    cmd: go test ./...
+  test-cov:
+    desc: Run tests with coverage
+    cmd: go test --cover ./...
+  check:
+    decs: CI check
+    deps:
+      - lint
+      - fmt
+      - test
+
+
+  build:
+    desc: Build application
+    cmd: go build cmd/caching-proxy
+    deps:
+      - check
+  docker-build:
+    desc: Build docker image
+    cmd: docker build -t caching-proxy .
+    deps:
+      - check
+  run:
+    desc: Run application
+    cmd: go run cmd/caching-proxy/main.go {{.CLI_ARGS}}

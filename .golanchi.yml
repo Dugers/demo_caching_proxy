@@ -1,0 +1,31 @@
+version '2'
+
+linters:
+  default: standard
+
+  enable:
+    - errcheck
+    - govet
+    - staticcheck
+    - unused
+    - ineffasing
+    - revire
+
+  settings:
+    revire:
+      - name: exported
+        disabled: true
+      - name: package-comments
+        disabled: true
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+
+run:
+  timeout: 5m
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
