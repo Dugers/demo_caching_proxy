@@ -22,20 +22,17 @@ func New(repository Repository) *Service {
 }
 
 func (s *Service) Get(URL string, method string) (*domain.HTTPMessage, error) {
-	key := s.buildKey(URL, method)
-	return s.repository.Get(key)
+	return s.repository.Get(s.buildKey(URL, method))
 }
 
 func (s *Service) Set(message domain.HTTPMessage) error {
-	key := s.buildKey(message.URL, message.Method)
-	message.ClearHopByHop()
-	return s.repository.Set(key, message)
-}
-
-func (s *Service) buildKey(URL string, method string) string {
-	return fmt.Sprintf("%s_%s", method, URL)
+	return s.repository.Set(s.buildKey(message.URL, message.Method), message)
 }
 
 func (s *Service) Clear() error {
 	return s.repository.Clear()
+}
+
+func (s *Service) buildKey(URL string, method string) string {
+	return fmt.Sprintf("%s_%s", method, URL)
 }

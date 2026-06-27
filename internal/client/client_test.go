@@ -15,13 +15,11 @@ import (
 )
 
 func TestCancelTimeout(t *testing.T) {
-	timeout := 1
+	timeout := 200 * time.Millisecond
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(time.Duration(timeout) * time.Second * 2)
+		time.Sleep(timeout * 4)
 	}))
 	defer server.Close()
-
-	ctx := context.Background()
 
 	c := client.New(server.Client(), timeout)
 
@@ -32,7 +30,7 @@ func TestCancelTimeout(t *testing.T) {
 		Body:    []byte{},
 	}
 
-	r, err := c.Do(reqMessage, ctx)
+	r, err := c.Do(context.Background(), reqMessage)
 
 	if !errors.Is(err, client.ErrTimeout) {
 		t.Fatalf("want err: %v, got: %v", client.ErrTimeout, err)
@@ -43,13 +41,10 @@ func TestCancelTimeout(t *testing.T) {
 }
 
 func TestBadRequest(t *testing.T) {
-	timeout := 10
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer server.Close()
 
-	ctx := context.Background()
-
-	c := client.New(server.Client(), timeout)
+	c := client.New(server.Client(), 10*time.Second)
 
 	reqMessageTemplate := &domain.HTTPMessage{
 		Method:  http.MethodGet,
@@ -81,7 +76,7 @@ func TestBadRequest(t *testing.T) {
 			reqMessage := reqMessageTemplate.Clone()
 			tt.mutable(reqMessage)
 
-			r, err := c.Do(reqMessage, ctx)
+			r, err := c.Do(context.Background(), reqMessage)
 
 			if !errors.Is(err, client.ErrInternalError) {
 				t.Fatalf("want err: %v, got: %v", client.ErrInternalError, err)
@@ -93,8 +88,21 @@ func TestBadRequest(t *testing.T) {
 	}
 }
 
+func TestUnreachableOriginIsBadGateway(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	deadURL := server.URL
+	server.Close()
+
+	c := client.New(http.DefaultClient, 10*time.Second)
+	reqMessage := &domain.HTTPMessage{Method: http.MethodGet, URL: deadURL}
+
+	_, err := c.Do(context.Background(), reqMessage)
+	if !errors.Is(err, client.ErrBadGateway) {
+		t.Fatalf("want err: %v, got: %v", client.ErrBadGateway, err)
+	}
+}
+
 func TestPositive(t *testing.T) {
-	timeout := 10
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for h, v := range r.Header {
 			w.Header()[h] = append([]string(nil), v...)
@@ -104,7 +112,6 @@ func TestPositive(t *testing.T) {
 		_, _ = w.Write(body)
 	}))
 	defer server.Close()
-	ctx := context.Background()
 
 	tests := []struct {
 		name string
@@ -140,11 +147,11 @@ func TestPositive(t *testing.T) {
 		},
 	}
 
-	c := client.New(server.Client(), timeout)
+	c := client.New(server.Client(), 10*time.Second)
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resp, err := c.Do(tt.req, ctx)
+			resp, err := c.Do(context.Background(), tt.req)
 			if err != nil {
 				t.Fatalf("want nil err, got: %v", err)
 			}

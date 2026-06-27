@@ -6,12 +6,13 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN go build -o caching-proxy ./cmd/caching-proxy/main.go
+RUN CGO_ENABLED=0 go build -o caching-proxy ./cmd/caching-proxy
 
 FROM alpine:3.23
 
-WORKDIR /app
+RUN adduser -D -u 10001 appuser
+USER appuser
 
-COPY --from=builder /app/cachin-proxy /usr/local/bin/caching-proxy
+COPY --from=builder /app/caching-proxy /usr/local/bin/caching-proxy
 
-ENTRYPOINT [ "caching-proxy" ]
+ENTRYPOINT ["caching-proxy"]

@@ -14,23 +14,21 @@ type HTTPClient interface {
 }
 
 type Client struct {
-	timeout    int
 	httpClient HTTPClient
+	timeout    time.Duration
 }
 
-func New(httpClient HTTPClient, timeout int) *Client {
+func New(httpClient HTTPClient, timeout time.Duration) *Client {
 	return &Client{
 		httpClient: httpClient,
 		timeout:    timeout,
 	}
 }
 
-func (c *Client) Do(reqMessage *domain.HTTPMessage, ctx context.Context) (*domain.HTTPMessage, error) {
-	reqCtx, cancel := context.WithTimeout(
-		ctx,
-		time.Duration(c.timeout)*time.Second,
-	)
+func (c *Client) Do(ctx context.Context, reqMessage *domain.HTTPMessage) (*domain.HTTPMessage, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
+
 	req, err := http.NewRequestWithContext(
 		reqCtx,
 		reqMessage.Method,
@@ -52,7 +50,6 @@ func (c *Client) Do(reqMessage *domain.HTTPMessage, ctx context.Context) (*domai
 		}
 		return nil, fmt.Errorf("%w: %v", ErrBadGateway, err)
 	}
-
 	defer func() { _ = resp.Body.Close() }()
 
 	return domain.NewMessageFromResponse(resp, reqMessage.Method, reqMessage.URL)

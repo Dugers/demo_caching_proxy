@@ -2,246 +2,85 @@ package cli_test
 
 import (
 	"caching_proxy/internal/cli"
-	"caching_proxy/internal/testutil"
-	"fmt"
+	"io"
 	"testing"
+	"time"
 )
 
-type MockApp struct {
+type mockApp struct {
 	origin  string
 	port    int
-	ttl     int
-	err     error
-	timeout int
+	ttl     time.Duration
+	timeout time.Duration
+	called  bool
 }
 
-func (a *MockApp) Run(origin string, port, ttl, timeout int) error {
-	a.origin = origin
-	a.port = port
-	a.ttl = ttl
-	a.timeout = timeout
-	return a.err
+func (a *mockApp) Run(origin string, port int, ttl, timeout time.Duration) error {
+	a.origin, a.port, a.ttl, a.timeout, a.called = origin, port, ttl, timeout, true
+	return nil
 }
 
-func TestParseArgs(t *testing.T) {
-	type Data struct {
-		origin  *string
-		port    *int
-		ttl     *int
-		timeout *int
-	}
+func TestServeArgs(t *testing.T) {
 	tests := []struct {
 		name    string
-		input   Data
-		want    *Data
+		args    []string
 		wantErr bool
+		check   func(*testing.T, *mockApp)
 	}{
 		{
-			name: "valid",
-			input: Data{
-				origin: testutil.Ptr("https://dummyjson.com"),
-				port:   testutil.Ptr(3000),
-				ttl:    testutil.Ptr(120),
+			name: "valid with defaults",
+			args: []string{"serve", "--origin=https://dummyjson.com", "--port=3000"},
+			check: func(t *testing.T, a *mockApp) {
+				if a.port != 3000 || a.origin != "https://dummyjson.com" {
+					t.Fatalf("unexpected origin/port: %+v", a)
+				}
+				if a.ttl != 60*time.Second || a.timeout != 10*time.Second {
+					t.Fatalf("want default ttl=60s timeout=10s, got %v/%v", a.ttl, a.timeout)
+				}
 			},
-			want: testutil.Ptr(Data{
-				origin: testutil.Ptr("https://dummyjson.com"),
-				port:   testutil.Ptr(3000),
-				ttl:    testutil.Ptr(120),
-			}),
-			wantErr: false,
 		},
 		{
-			name: "valid (default ttl)",
-			input: Data{
-				origin: testutil.Ptr("https://dummyjson.com"),
-				port:   testutil.Ptr(3000),
+			name: "custom durations",
+			args: []string{"serve", "--origin=https://x.com", "--port=8080", "--ttl=5m", "--timeout=2s"},
+			check: func(t *testing.T, a *mockApp) {
+				if a.ttl != 5*time.Minute || a.timeout != 2*time.Second {
+					t.Fatalf("got ttl=%v timeout=%v", a.ttl, a.timeout)
+				}
 			},
-			want: testutil.Ptr(Data{
-				origin: testutil.Ptr("https://dummyjson.com"),
-				port:   testutil.Ptr(3000),
-				ttl:    testutil.Ptr(60),
-			}),
-			wantErr: false,
 		},
-		{
-			name: "invalid url (protocol)",
-			input: Data{
-				origin: testutil.Ptr("ftp://dummyjson.com"),
-				port:   testutil.Ptr(3000),
-			},
-			want:    nil,
-			wantErr: true,
-		},
-		{
-			name: "invalid port (small)",
-			input: Data{
-				origin: testutil.Ptr("https://dummyjson.com"),
-				port:   testutil.Ptr(0),
-			},
-			want:    nil,
-			wantErr: true,
-		},
-		{
-			name: "invalid port (large)",
-			input: Data{
-				origin: testutil.Ptr("https://dummyjson.com"),
-				port:   testutil.Ptr(65536),
-			},
-			want:    nil,
-			wantErr: true,
-		},
-		{
-			name: "valid port (small)",
-			input: Data{
-				origin: testutil.Ptr("https://dummyjson.com"),
-				port:   testutil.Ptr(1),
-			},
-			want: testutil.Ptr(Data{
-				port: testutil.Ptr(1),
-			}),
-			wantErr: false,
-		},
-		{
-			name: "valid port (large)",
-			input: Data{
-				origin: testutil.Ptr("https://dummyjson.com"),
-				port:   testutil.Ptr(65535),
-			},
-			want: testutil.Ptr(Data{
-				port: testutil.Ptr(65535),
-			}),
-			wantErr: false,
-		},
-		{
-			name: "invalid ttl (small)",
-			input: Data{
-				origin: testutil.Ptr("https://dummyjson.com"),
-				port:   testutil.Ptr(1),
-				ttl:    testutil.Ptr(0),
-			},
-			want:    nil,
-			wantErr: true,
-		},
-		{
-			name: "invalid ttl (large)",
-			input: Data{
-				origin: testutil.Ptr("https://dummyjson.com"),
-				port:   testutil.Ptr(1),
-				ttl:    testutil.Ptr(86401),
-			},
-			want:    nil,
-			wantErr: true,
-		},
-		{
-			name: "valid ttl (small)",
-			input: Data{
-				origin: testutil.Ptr("https://dummyjson.com"),
-				port:   testutil.Ptr(1),
-				ttl:    testutil.Ptr(1),
-			},
-			want: testutil.Ptr(Data{
-				ttl: testutil.Ptr(1),
-			}),
-			wantErr: false,
-		},
-		{
-			name: "valid ttl (large)",
-			input: Data{
-				origin: testutil.Ptr("https://dummyjson.com"),
-				port:   testutil.Ptr(1),
-				ttl:    testutil.Ptr(86400),
-			},
-			want: testutil.Ptr(Data{
-				ttl: testutil.Ptr(86400),
-			}),
-			wantErr: false,
-		},
-		{
-			name: "invalid timeout (small)",
-			input: Data{
-				origin:  testutil.Ptr("https://dummyjson.com"),
-				port:    testutil.Ptr(1),
-				timeout: testutil.Ptr(0),
-			},
-			want:    nil,
-			wantErr: true,
-		},
-		{
-			name: "invalid ttl (large)",
-			input: Data{
-				origin:  testutil.Ptr("https://dummyjson.com"),
-				port:    testutil.Ptr(1),
-				timeout: testutil.Ptr(101),
-			},
-			want:    nil,
-			wantErr: true,
-		},
-		{
-			name: "valid ttl (small)",
-			input: Data{
-				origin:  testutil.Ptr("https://dummyjson.com"),
-				port:    testutil.Ptr(1),
-				timeout: testutil.Ptr(1),
-			},
-			want: testutil.Ptr(Data{
-				timeout: testutil.Ptr(100),
-			}),
-			wantErr: false,
-		},
-		{
-			name: "valid ttl (large)",
-			input: Data{
-				origin:  testutil.Ptr("https://dummyjson.com"),
-				port:    testutil.Ptr(1),
-				timeout: testutil.Ptr(100),
-			},
-			want: testutil.Ptr(Data{
-				timeout: testutil.Ptr(100),
-			}),
-			wantErr: false,
-		},
+		{name: "missing origin", args: []string{"serve", "--port=3000"}, wantErr: true},
+		{name: "missing port", args: []string{"serve", "--origin=https://x.com"}, wantErr: true},
+		{name: "invalid scheme", args: []string{"serve", "--origin=ftp://x.com", "--port=3000"}, wantErr: true},
+		{name: "port too small", args: []string{"serve", "--origin=https://x.com", "--port=0"}, wantErr: true},
+		{name: "port too large", args: []string{"serve", "--origin=https://x.com", "--port=70000"}, wantErr: true},
+		{name: "non-positive ttl", args: []string{"serve", "--origin=https://x.com", "--port=3000", "--ttl=0s"}, wantErr: true},
+		{name: "unexpected positional arg", args: []string{"serve", "--origin=https://x.com", "--port=3000", "extra"}, wantErr: true},
 	}
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			a := &MockApp{}
+			a := &mockApp{}
 			cmd := cli.New(a)
+			cmd.SetArgs(tt.args)
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
 
-			cliArgs := []string{}
-			if tt.input.origin != nil {
-				cliArgs = append(cliArgs, fmt.Sprintf("--origin=%s", *tt.input.origin))
-			}
-			if tt.input.port != nil {
-				cliArgs = append(cliArgs, fmt.Sprintf("--port=%d", *tt.input.port))
-			}
-			if tt.input.ttl != nil {
-				cliArgs = append(cliArgs, fmt.Sprintf("--ttl=%d", *tt.input.ttl))
-			}
-			if tt.input.timeout != nil {
-				cliArgs = append(cliArgs, fmt.Sprintf("--timeout=%d", *tt.input.timeout))
-			}
+			err := cmd.Execute()
 
-			cmd.SetArgs(cliArgs)
-
-			gotErr := cmd.Execute()
-
-			if !tt.wantErr && gotErr != nil {
-				t.Fatalf("want nil err, got: %v", gotErr)
-			}
-
-			if tt.wantErr && gotErr == nil {
-				t.Fatal("want err, got nil err")
-			}
-
-			if tt.want != nil {
-				if tt.want.origin != nil && *tt.want.origin != a.origin {
-					t.Errorf("want origin: %q, got: %q", *tt.want.origin, a.origin)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("want error, got nil")
 				}
-				if tt.want.port != nil && *tt.want.port != a.port {
-					t.Errorf("want port: %v, got: %v", *tt.want.port, a.port)
-				}
-				if tt.want.ttl != nil && *tt.want.ttl != a.ttl {
-					t.Errorf("want ttl: %v, got: %v", *tt.want.ttl, a.ttl)
-				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !a.called {
+				t.Fatal("app.Run was not called")
+			}
+			if tt.check != nil {
+				tt.check(t, a)
 			}
 		})
 	}

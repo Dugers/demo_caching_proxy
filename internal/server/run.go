@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+const shutdownTimeout = 5 * time.Second
+
 type Middleware func(http.Handler) http.Handler
 
 func Chain(h http.Handler, m ...Middleware) http.Handler {
@@ -23,34 +25,29 @@ func Chain(h http.Handler, m ...Middleware) http.Handler {
 func (s *Server) SetupServer(origin string, port int) *http.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.NewHandle(origin))
-	mux.HandleFunc("DELETE /__clear", s.ClearHandler)
+	mux.HandleFunc("DELETE /__cache", s.ClearHandler)
 	mux.HandleFunc("GET /__health", s.Health)
 
 	handler := Chain(
 		mux,
+		NewLoggerMiddleware(s.logger),
 		NewPanicMiddleware(s.logger),
-		NewLoggerMiddleware(s.logger, origin),
 	)
 
-	server := &http.Server{
+	return &http.Server{
 		Addr:    fmt.Sprintf(":%d", port),
 		Handler: handler,
 	}
-	return server
 }
 
-func (s *Server) Run(origin string, port, ttl int) error {
-	s.logger.Info(
-		"Starting proxy server",
-		"origin", origin,
-		"port", port,
-		"ttl", ttl,
-	)
+func (s *Server) Run(origin string, port int, ttl time.Duration) error {
+	s.logger.Info("Starting proxy server", "origin", origin, "port", port, "ttl", ttl)
 
 	server := s.SetupServer(origin, port)
 
 	errCh := make(chan error, 1)
 	sigCh := make(chan os.Signal, 1)
+
 	go func() {
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
@@ -59,11 +56,7 @@ func (s *Server) Run(origin string, port, ttl int) error {
 
 	s.logger.Info("Server started")
 
-	signal.Notify(
-		sigCh,
-		syscall.SIGINT,
-		syscall.SIGTERM,
-	)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(sigCh)
 
 	select {
@@ -71,15 +64,13 @@ func (s *Server) Run(origin string, port, ttl int) error {
 		return err
 	case <-sigCh:
 		s.logger.Info("Stopping server...")
-		ctx, cancel := context.WithTimeout(
-			context.Background(),
-			5*time.Second,
-		)
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
 		if err := server.Shutdown(ctx); err != nil {
 			return err
 		}
 		s.logger.Info("Server stopped successfully")
 	}
+
 	return nil
 }

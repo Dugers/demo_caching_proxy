@@ -11,8 +11,9 @@ type CacheService interface {
 	Set(message domain.HTTPMessage) error
 	Clear() error
 }
+
 type Client interface {
-	Do(reqMessage *domain.HTTPMessage, ctx context.Context) (*domain.HTTPMessage, error)
+	Do(ctx context.Context, reqMessage *domain.HTTPMessage) (*domain.HTTPMessage, error)
 }
 
 type Server struct {

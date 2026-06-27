@@ -6,54 +6,56 @@ import (
 	"time"
 )
 
-type Repository struct {
-	cache map[string]domain.HTTPMessage
-	ttls  map[string]int64
-	mu    sync.RWMutex
-	ttl   int
+type entry struct {
+	message   domain.HTTPMessage
+	expiresAt time.Time
 }
 
-func New(ttl int) *Repository {
+type Repository struct {
+	mu    sync.RWMutex
+	items map[string]entry
+	ttl   time.Duration
+}
+
+func New(ttl time.Duration) *Repository {
 	return &Repository{
-		cache: make(map[string]domain.HTTPMessage),
-		ttls:  make(map[string]int64),
+		items: make(map[string]entry),
 		ttl:   ttl,
 	}
 }
 
 func (r *Repository) Get(key string) (*domain.HTTPMessage, error) {
-	needClear := false
-	var respValue *domain.HTTPMessage
-
 	r.mu.RLock()
-	if v, ok := r.cache[key]; ok {
-		if ttl := r.ttls[key]; ttl > time.Now().Unix() {
-			respValue = v.Clone()
-		} else {
-			needClear = true
-		}
-	}
+	e, ok := r.items[key]
 	r.mu.RUnlock()
-	if needClear {
-		r.mu.Lock()
-		delete(r.cache, key)
-		delete(r.ttls, key)
-		r.mu.Unlock()
+
+	if !ok {
+		return nil, nil
 	}
-	return respValue, nil
+
+	if time.Now().After(e.expiresAt) {
+		r.mu.Lock()
+		delete(r.items, key)
+		r.mu.Unlock()
+		return nil, nil
+	}
+
+	return e.message.Clone(), nil
 }
 
 func (r *Repository) Set(key string, message domain.HTTPMessage) error {
 	r.mu.Lock()
-	r.cache[key] = message
-	r.ttls[key] = time.Now().Unix() + int64(r.ttl)
+	r.items[key] = entry{
+		message:   *message.Clone(),
+		expiresAt: time.Now().Add(r.ttl),
+	}
 	r.mu.Unlock()
 	return nil
 }
 
 func (r *Repository) Clear() error {
 	r.mu.Lock()
-	r.cache = make(map[string]domain.HTTPMessage)
+	r.items = make(map[string]entry)
 	r.mu.Unlock()
 	return nil
 }

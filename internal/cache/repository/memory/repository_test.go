@@ -2,137 +2,88 @@ package memory
 
 import (
 	"caching_proxy/internal/domain"
-	"caching_proxy/internal/testutil"
-	"reflect"
 	"testing"
 	"time"
 )
 
-func GetHTTPMessage(identity string) domain.HTTPMessage {
+func newMessage(id string) domain.HTTPMessage {
 	return domain.HTTPMessage{
-		URL:     identity,
-		Body:    []byte{},
-		Headers: make(map[string][]string),
+		URL:     id,
+		Body:    []byte(id),
+		Headers: map[string][]string{"X-Id": {id}},
+		Status:  200,
 	}
 }
 
-func TestGet(t *testing.T) {
-	expiredTTL, notExpiredTTL := int64(0), time.Now().Add(24*time.Hour).Unix()
+func TestSetThenGet(t *testing.T) {
+	r := New(time.Minute)
+	_ = r.Set("k", newMessage("k"))
 
-	tests := []struct {
-		name  string
-		key   string
-		ttls  map[string]int64
-		cache map[string]domain.HTTPMessage
-		want  *domain.HTTPMessage
-	}{
-		{
-			name: "valid",
-			key:  "key42",
-			ttls: map[string]int64{
-				"key1":  notExpiredTTL,
-				"key2":  notExpiredTTL,
-				"key3":  notExpiredTTL,
-				"key42": notExpiredTTL,
-			},
-			cache: map[string]domain.HTTPMessage{
-				"key1":  GetHTTPMessage("key1"),
-				"key42": GetHTTPMessage("key42"),
-				"key3":  GetHTTPMessage("key3"),
-			},
-			want: testutil.Ptr(GetHTTPMessage("key42")),
-		},
-		{
-			name: "expired ttl",
-			key:  "key3",
-			ttls: map[string]int64{
-				"key1": notExpiredTTL,
-				"key2": notExpiredTTL,
-				"key3": expiredTTL,
-			},
-			cache: map[string]domain.HTTPMessage{
-				"key1":  GetHTTPMessage("key1"),
-				"key42": GetHTTPMessage("key42"),
-				"key3":  GetHTTPMessage("key3"),
-			},
-			want: nil,
-		},
-		{
-			name: "without ttl",
-			key:  "key42",
-			ttls: map[string]int64{
-				"key1": notExpiredTTL,
-				"key2": notExpiredTTL,
-				"key3": expiredTTL,
-			},
-			cache: map[string]domain.HTTPMessage{
-				"key1":  GetHTTPMessage("key1"),
-				"key42": GetHTTPMessage("key42"),
-				"key3":  GetHTTPMessage("key3"),
-			},
-			want: nil,
-		},
-		{
-			name: "not found",
-			key:  "key43",
-			ttls: map[string]int64{
-				"key1": notExpiredTTL,
-				"key2": notExpiredTTL,
-				"key3": expiredTTL,
-			},
-			cache: map[string]domain.HTTPMessage{
-				"key1":  GetHTTPMessage("key1"),
-				"key42": GetHTTPMessage("key42"),
-				"key3":  GetHTTPMessage("key3"),
-			},
-			want: nil,
-		},
+	got, err := r.Get("k")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			r := Repository{
-				cache: tt.cache,
-				ttls:  tt.ttls,
-			}
-			got, err := r.Get(tt.key)
-			if err != nil {
-				t.Fatalf("want nil err, got: %v", err)
-			}
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Fatalf("want: %+v, got: %+v", tt.want, got)
-			}
-		})
+	if got == nil {
+		t.Fatal("want hit, got miss")
+	}
+	if got.URL != "k" || string(got.Body) != "k" {
+		t.Fatalf("unexpected message: %+v", got)
 	}
 }
 
-func TestSet(t *testing.T) {
-	ttlDelta := int64(100)
-	ttl := ttlDelta * 100
-	r := New(int(ttl))
-	key := "key42"
-	message := GetHTTPMessage(key)
+func TestGetMiss(t *testing.T) {
+	r := New(time.Minute)
+	got, err := r.Get("absent")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != nil {
+		t.Fatalf("want miss, got: %+v", got)
+	}
+}
 
-	startTime := time.Now().Unix()
-	_ = r.Set(key, message)
-
-	gotTTL, ok := r.ttls[key]
-
-	if !ok {
-		t.Fatal("not saving ttl")
+func TestGetExpiredEvicts(t *testing.T) {
+	r := New(time.Minute)
+	r.items["stale"] = entry{
+		message:   newMessage("stale"),
+		expiresAt: time.Now().Add(-time.Second),
 	}
 
-	if ttlLeft, ttlRight := ttl-ttlDelta+startTime, ttl+ttlDelta+startTime; gotTTL < ttlLeft || gotTTL > ttlRight {
-		t.Fatalf("want ttl: [%v, %v], got: %v", ttlLeft, ttlRight, gotTTL)
+	got, err := r.Get("stale")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
-
-	got, ok := r.cache[key]
-
-	if !ok {
-		t.Fatal("not saving cache")
+	if got != nil {
+		t.Fatalf("want expired miss, got: %+v", got)
 	}
+	if _, ok := r.items["stale"]; ok {
+		t.Fatal("expired entry was not evicted")
+	}
+}
 
-	if !reflect.DeepEqual(message, got) {
-		t.Fatalf("set: %+v, setted: %+v", message, got)
+func TestClear(t *testing.T) {
+	r := New(time.Minute)
+	_ = r.Set("a", newMessage("a"))
+	_ = r.Set("b", newMessage("b"))
+
+	if err := r.Clear(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(r.items) != 0 {
+		t.Fatalf("want empty cache after clear, got %d items", len(r.items))
+	}
+}
+
+func TestGetReturnsCopy(t *testing.T) {
+	r := New(time.Minute)
+	_ = r.Set("k", newMessage("k"))
+
+	first, _ := r.Get("k")
+	first.Headers["X-Id"] = []string{"tampered"}
+	first.Body[0] = 'X'
+
+	second, _ := r.Get("k")
+	if second.Headers["X-Id"][0] != "k" || string(second.Body) != "k" {
+		t.Fatalf("cache was corrupted by caller mutation: %+v", second)
 	}
 }

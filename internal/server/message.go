@@ -23,28 +23,27 @@ func (s *Server) getMessage(
 	r *http.Request,
 	reqURL string,
 	logger *slog.Logger,
-) (*domain.HTTPMessage, string, error) {
+) (*domain.HTTPMessage, cacheStatus, error) {
 	if !methodIsCacheable(r.Method) {
 		msg, err := s.fetchFromOrigin(r, reqURL, logger)
 		if err != nil {
 			return nil, "", err
 		}
-		return msg, string(cacheBypass), nil
+		return msg, cacheBypass, nil
 	}
 
-	msg, err := s.readCache(reqURL, r.Method, logger)
-	if err == nil && msg != nil {
-		return msg, string(cacheHit), nil
+	if msg, err := s.readCache(reqURL, r.Method, logger); err == nil && msg != nil {
+		return msg, cacheHit, nil
 	}
 
-	msg, err = s.fetchFromOrigin(r, reqURL, logger)
+	msg, err := s.fetchFromOrigin(r, reqURL, logger)
 	if err != nil {
 		return nil, "", err
 	}
 
 	s.writeCache(msg, logger)
 
-	return msg, string(cacheMiss), nil
+	return msg, cacheMiss, nil
 }
 
 func (s *Server) fetchFromOrigin(
@@ -58,11 +57,10 @@ func (s *Server) fetchFromOrigin(
 		return nil, err
 	}
 
+	reqMessage.ClearHopByHop()
 	reqMessage.Headers["Accept-Encoding"] = []string{"identity"}
 
-	logger.Debug("Start doing request")
-
-	respMessage, err := s.client.Do(reqMessage, r.Context())
+	respMessage, err := s.client.Do(r.Context(), reqMessage)
 	if err != nil {
 		logger.Error("Error doing request", "error", err)
 		return nil, err
@@ -73,7 +71,7 @@ func (s *Server) fetchFromOrigin(
 		return nil, client.ErrBadGateway
 	}
 
-	logger.Debug("Request done successfully")
+	respMessage.ClearHopByHop()
 
 	return respMessage, nil
 }

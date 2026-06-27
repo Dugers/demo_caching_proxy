@@ -13,23 +13,20 @@ import (
 
 type App struct{}
 
-func (a *App) Run(origin string, port, ttl int, timeout int) error {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	cacheRepository := memory.New(ttl)
-	cacheService := cache.New(cacheRepository)
-	httpClient := &http.Client{
-		Timeout: 10 * time.Second,
-	}
-	client := client.New(httpClient, timeout)
-	server := server.New(cacheService, client, logger)
+func New() *App {
+	return &App{}
+}
 
-	if err := server.Run(origin, port, ttl); err != nil {
+func (a *App) Run(origin string, port int, ttl, timeout time.Duration) error {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	cacheService := cache.New(memory.New(ttl))
+	httpClient := client.New(&http.Client{}, timeout)
+	srv := server.New(cacheService, httpClient, logger)
+
+	if err := srv.Run(origin, port, ttl); err != nil {
 		logger.Error("Server stopped with error", "error", err)
 		return err
 	}
 	return nil
-}
-
-func New() *App {
-	return &App{}
 }

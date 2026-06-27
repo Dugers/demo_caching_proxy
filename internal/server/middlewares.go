@@ -6,19 +6,32 @@ import (
 	"time"
 )
 
-func NewLoggerMiddleware(logger *slog.Logger, origin string) func(next http.Handler) http.Handler {
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func NewLoggerMiddleware(logger *slog.Logger) func(next http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
-			next.ServeHTTP(w, r)
-			duration := time.Since(start)
+			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+
+			next.ServeHTTP(rec, r)
+
 			logger.Info(
 				"request",
 				"method", r.Method,
-				"path", r.URL,
-				"query", r.URL.Query(),
-				"duration", duration,
-				"remote_address", origin+r.URL.RequestURI(),
+				"path", r.URL.Path,
+				"query", r.URL.RawQuery,
+				"status", rec.status,
+				"duration", time.Since(start),
+				"remote_address", r.RemoteAddr,
 				"user_agent", r.UserAgent(),
 			)
 		})
@@ -31,7 +44,7 @@ func NewPanicMiddleware(logger *slog.Logger) func(next http.Handler) http.Handle
 			defer func() {
 				if err := recover(); err != nil {
 					logger.Error("Panic", "error", err)
-					http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+					writeInternal(w)
 				}
 			}()
 			next.ServeHTTP(w, r)
