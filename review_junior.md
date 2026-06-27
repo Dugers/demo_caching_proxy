@@ -1,154 +1,112 @@
-# Review для уровня Junior — Caching Reverse Proxy
+# Review для уровня Junior — Caching Reverse Proxy (ревизия v2)
 
-> Фокус: корректность, базовые вещи, читаемость, первые тесты. «Оно работает и написано чисто, без выстрелов себе в ногу?»
-> Общая картина и метрики — в `review.md`.
+> Фокус: корректность, базовые вещи, читаемость, первые тесты. «Оно работает и
+> написано чисто, без выстрелов себе в ногу?» Заменяет прошлую версию.
 
-## 1. Что ты уже делаешь правильно
+## Коротко
 
-- ✅ **Структура пакетов читается.** Любой новичок угадает, где лежит CLI, где кэш, где HTTP. Это сильнее, чем кажется.
-- ✅ **Валидация входа в CLI** (`internal/cli/root.go:37-48`) — порт, схема URL, host, диапазон ttl. И ты её **протестировал** (92% покрытия). Это правильный рефлекс.
-- ✅ **Table-driven тесты** в `cli` и `memory` — это идиоматичный Go-стиль, и ты пишешь их уверенно, с negative-кейсами (границы порта/ttl, ftp-схема).
-- ✅ **`testutil.Ptr`** — хороший приём, чтобы таблицы с опциональными полями читались чисто.
-- ✅ Конструкторы `New(...)` с зависимостями вместо глобалов — отличная привычка.
+Чисто и читаемо: мелкие функции, понятные имена, `golangci-lint` — 0 issues,
+`go build`/`go vet` чистые, все имеющиеся тесты проходят. С прошлого ревью
+закрыты заметные баги (recovery подключается, нет nil-паники, появились коды
+ошибок origin и `X-Cache: BYPASS`). Но есть несколько ошибок, которые проявятся
+сразу при запуске, и их легко поймать первыми же тестами.
 
-## 2. Баги и footguns
+## Что хорошо ✅
+- Аккуратные table-driven тесты в `memory`, `cli`, `client` — это правильный
+  стиль, продолжай так.
+- `client_test.go` (timeout / bad request / positive) — хороший новый набор.
+- Именование и размер функций; разбивка `server` на маленькие файлы.
+- `errors.Is` + сентинелы (`client/errors.go`) — корректная работа с ошибками.
 
-### 🔴 Recovery middleware не работает (баг в цикле)
-`internal/server/run.go:16-21`:
+## Что починить (по важности)
+
+### 🔴 1. Команда очистки кэша подключена не туда
+`internal/server/run.go:26`:
 ```go
-func Chain(h http.Handler, m ...Middleware) http.Handler {
-	for i := len(m) - 1; i > 0; i-- {   // i > 0 — последний (нулевой) middleware пропущен!
-		h = m[i](h)
-	}
-	return h
-}
+mux.HandleFunc("DELETE /__clear", s.ClearHandler)
 ```
-При вызове `Chain(mux, NewPanicMiddleware, NewLoggerMiddleware)` индекс `0` (recovery) **никогда не применяется**. Panic в хендлере не будет перехвачен твоим middleware.
+ТЗ (§4) и твой же README говорят `DELETE /__cache`. Сейчас запрос на `/__cache`
+не находит маршрут, попадает в обработчик `"/"` и **проксируется на origin** —
+кэш не чистится. Исправь путь на `/__cache`.
+
+### 🔴 2. В `ClearHandler` забыт `return`
+`internal/server/handlers.go:27`:
 ```go
-// после:
-for i := len(m) - 1; i >= 0; i-- {   // >= 0
-	h = m[i](h)
+func (s *Server) ClearHandler(w http.ResponseWriter, r *http.Request) {
+    if err := s.cacheService.Clear(); err != nil {
+        s.writeInternal(w)   // записали статус 500...
+    }
+    w.WriteHeader(http.StatusOK) // ...и тут же пишем 200 → двойной WriteHeader
+    _ = json.NewEncoder(w).Encode(map[string]string{"status": "cleared"})
 }
 ```
+После `writeInternal` нужен `return`. Иначе при ошибке отдаём 500, а следом 200 и
+тело `cleared` (Go ругнётся «superfluous WriteHeader»).
 
-### 🔴 Возможная nil-паника в `DoRequest`
-`internal/server/handler.go:18-34` — заголовки копируются *до* проверки ошибки:
+### 🔴 3. Recovery отдаёт текст, а не JSON
+`internal/server/middlewares.go:34`:
 ```go
-req, err := http.NewRequestWithContext(reqCtx, reqSnap.Method, reqSnap.URL, bytes.NewReader(reqSnap.Body))
-for k, v := range reqSnap.Headers {   // если err != nil, req == nil → паника
-	req.Header[k] = append([]string(nil), v...)
-}
-if err != nil { ... }
+http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 ```
+ТЗ (§20) требует тело `{"error":"internal_server_error"}`. У тебя уже есть
+`s.writeInternal` — используй его (только поправь строку, см. ниже).
+
+### 🟡 4. Строка ошибки не совпадает с ТЗ
+`internal/server/responder.go:41` — `"internal_error"`, а ТЗ хочет
+`"internal_server_error"`. Мелочь, но проверяющий сверяет дословно.
+
+### 🟠 5. Логи показывают не тот адрес
+`internal/server/middlewares.go:21`:
 ```go
-// после: сначала проверяем ошибку
-req, err := http.NewRequestWithContext(...)
-if err != nil {
-	return nil, err
-}
-for k, v := range reqSnap.Headers {
-	req.Header[k] = append([]string(nil), v...)
-}
+"remote_address", origin+r.URL.RequestURI(),
 ```
-Правило: **проверяй `err` сразу после вызова, до использования результата.** В Go это почти всегда первый `if` после функции.
-
-### 🟠 Ошибка проглатывается и превращается в `nil, nil`
-`handler.go:30-32`: при `ctx.Err() != nil` возвращается `(nil, nil)`. Вызывающий код не отличит «origin не ответил» от «контекст отменён». Возвращай ошибку, а не `nil`.
-
-## 3. Базовые вещи и идиомы
-
-- 🔴 **Имя файла конфига линтера.** `.golanchi.yml` → должно быть `.golangci.yml`. Сейчас `golangci-lint` пишет `No config file detected` и работает на дефолтах — все твои настройки игнорируются. Внутри тоже опечатки: `version '2'` (нет `:`), `ineffasing` → `ineffassign`, `revire` → `revive`.
-- 🟠 **Не игнорируй возвраты ошибок** (errcheck): `resp.Body.Close()` (`handler.go:42`) и `r.Set(...)` в тесте (`repository_test.go:118`). Если осознанно игнорируешь — пиши явно `_ = resp.Body.Close()`.
-- 🟡 `if ttl, _ := r.ttls[key]; ...` (`memory/get.go:14`) — лишний `, _`. Для map-доступа с одним значением: `if ttl := r.ttls[key]; ttl > ...`.
-- 🟡 Опечатка `decs:` → `desc:` в `Taskfile.yml:20`.
-- 🟡 Ключи лога с пробелами и заглавными: `"Remote address"`, `"User agent"` (`middlewares.go`). В slog принято `snake_case` без пробелов: `"remote_addr"`, `"user_agent"` — так логи парсятся.
-
-## 4. README ↔ код
-
-🔴 **README.md пустой (0 строк).** А спецификация (§26) и критерий готовности (§27) прямо требуют: «README позволяет другому человеку запустить проект без объяснений». Это самый дешёвый из крупных пробелов — 20 минут работы, а доверие к проекту вырастает сразу. Минимум:
-```markdown
-# Caching Proxy
-## Запуск
-task run -- serve --port 3000 --origin https://dummyjson.com
-## Проверка кэша
-curl -i localhost:3000/products/1   # X-Cache: MISS
-curl -i localhost:3000/products/1   # X-Cache: HIT
-## Очистка кэша
-curl -X DELETE localhost:3000/__cache
-## Ограничения
-- кэш только в памяти, теряется при рестарте
+Это URL origin, а не адрес клиента. Нужен `r.RemoteAddr`. И ещё: ТЗ (§20) просит
+логировать **status code ответа** — для этого заведи маленькую обёртку над
+`http.ResponseWriter`, которая запоминает код:
+```go
+type statusRecorder struct {
+    http.ResponseWriter
+    status int
+}
+func (r *statusRecorder) WriteHeader(c int) { r.status = c; r.ResponseWriter.WriteHeader(c) }
 ```
-(Заодно увидишь, что часть описанного — `serve`, `/__cache` — ещё не реализована: README как способ поймать расхождение с ТЗ.)
+и логируй `rec.status`.
 
-## 5. Твои первые тесты для `server`
+### 🔴 6. Dockerfile не соберётся
+`Dockerfile:15` копирует `/app/cachin-proxy`, а бинарь называется
+`caching-proxy`. Опечатка с прошлого ревью. Поправь имя — иначе образ собирается,
+но контейнер не стартует.
 
-Ты сам сказал, что поленился — вот готовый шаблон, который ты просто допишешь. Идея: поднять фейковый origin через `httptest.NewServer`, направить на него прокси, проверить заголовки.
+## Первые тесты, которые стоит написать
+
+Главный пробел — пакет `server` не покрыт вообще. Ты написал в чате, что там
+«вызов уже готового, что уже протестировано» — но как раз эти 4 бага выше живут
+именно в `server`, и ни один существующий тест их не видит. Это и есть та логика,
+которую проверяют через `httptest`. Минимальный набор (фейковый origin —
+`httptest.NewServer`):
 
 ```go
-package server_test
-
-import (
-	"net/http"
-	"net/http/httptest"
-	"testing"
-
-	"caching_proxy/internal/cache"
-	"caching_proxy/internal/cache/repository/memory"
-	"caching_proxy/internal/server"
-	"log/slog"
-	"io"
-)
-
-func newProxy(t *testing.T, originURL string) http.Handler {
-	t.Helper()
-	repo := memory.New(60)
-	svc := cache.New(repo)
-	s := server.New(svc, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	return http.HandlerFunc(s.NewHandle(originURL))
-}
-
-func TestGet_MissThenHit(t *testing.T) {
-	hits := 0
-	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits++
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	}))
-	defer origin.Close()
-
-	proxy := newProxy(t, origin.URL)
-
-	// первый запрос → MISS
-	rec1 := httptest.NewRecorder()
-	proxy.ServeHTTP(rec1, httptest.NewRequest(http.MethodGet, "/products/1", nil))
-	if got := rec1.Header().Get("X-Cache"); got != "MISS" {
-		t.Fatalf("first request: want X-Cache MISS, got %q", got)
-	}
-
-	// второй такой же → HIT, origin больше не вызван
-	rec2 := httptest.NewRecorder()
-	proxy.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/products/1", nil))
-	if got := rec2.Header().Get("X-Cache"); got != "HIT" {
-		t.Fatalf("second request: want X-Cache HIT, got %q", got)
-	}
-	if hits != 1 {
-		t.Fatalf("origin should be hit once, got %d", hits)
-	}
+func TestGetMissThenHit(t *testing.T) {
+    var hits int
+    origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        hits++
+        w.WriteHeader(200); _, _ = w.Write([]byte("ok"))
+    }))
+    defer origin.Close()
+    // собрать Server с реальным cache.Service + client, origin.URL как origin
+    // 1-й GET /products/1 → X-Cache: MISS, hits == 1
+    // 2-й GET /products/1 → X-Cache: HIT,  hits всё ещё 1
 }
 ```
-Запусти — и ты сразу увидишь, какие из требований §21 проходят, а какие нет. Дальше по аналогии: разные query → разные записи, POST → BYPASS, `GET /__health`, origin down → 502.
+Дальше по аналогии: разные query → разные записи; POST → `BYPASS` и не кэшируется;
+`DELETE /__cache` чистит (этот тест сразу подсветит баг №1); `GET /__health`;
+origin недоступен → 502; паника → 500 JSON (подсветит баг №3).
 
-## 6. Чек-лист «не повторять в следующий раз»
+## Growth vector
 
-- [ ] Проверять `err` **сразу** после вызова, до использования результата.
-- [ ] Файл конфига и опечатки в нём — проверять, что инструмент реально его подхватил (`golangci-lint config path`).
-- [ ] Никогда не оставлять README пустым; писать его *по ходу*, а не в конце.
-- [ ] На каждую фичу — хотя бы один тест на её наблюдаемое поведение.
-- [ ] Перед «готово» прогнать `task lint && task test` и убедиться, что они вообще запускаются.
-- [ ] Цикл, который что-то «оборачивает» по списку — проверить границы (off-by-one): дошёл ли до индекса 0.
-
-## 7. Вердикт для junior-уровня
-
-Базовый Go ты уверенно держишь: пакеты, конструкторы, валидация, table-driven тесты. Что мешает закрыть уровень начисто — это **дисциплина доведения до конца**: пустой README, неработающий конфиг, off-by-one в `Chain`, проглоченная ошибка. Это всё ловится одной привычкой.
-
-**Growth vector (junior):** заведи правило «фича не готова без теста и без строчки в README». Один этот рефлекс убрал бы больше половины замечаний этого ревью.
+**Привычка «запусти как чужой человек».** Перед сдачей пройди по своему README
+руками: собери Docker, дёрни каждый описанный эндпоинт. Все 6 проблем выше
+(clear-путь, recovery, Docker) — это вещи, которые не видны при чтении кода, но
+мгновенно видны при запуске. Один прогон по README + первый `httptest` поймали бы
+их все.
+</content>

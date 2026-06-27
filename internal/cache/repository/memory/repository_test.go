@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-func GetResponseSnapshot(identity string) domain.ResponseSnapshot {
-	return domain.ResponseSnapshot{
+func GetHTTPMessage(identity string) domain.HTTPMessage {
+	return domain.HTTPMessage{
 		URL:     identity,
 		Body:    []byte{},
 		Headers: make(map[string][]string),
@@ -23,8 +23,8 @@ func TestGet(t *testing.T) {
 		name  string
 		key   string
 		ttls  map[string]int64
-		cache map[string]domain.ResponseSnapshot
-		want  *domain.ResponseSnapshot
+		cache map[string]domain.HTTPMessage
+		want  *domain.HTTPMessage
 	}{
 		{
 			name: "valid",
@@ -35,12 +35,12 @@ func TestGet(t *testing.T) {
 				"key3":  notExpiredTTL,
 				"key42": notExpiredTTL,
 			},
-			cache: map[string]domain.ResponseSnapshot{
-				"key1":  GetResponseSnapshot("key1"),
-				"key42": GetResponseSnapshot("key42"),
-				"key3":  GetResponseSnapshot("key3"),
+			cache: map[string]domain.HTTPMessage{
+				"key1":  GetHTTPMessage("key1"),
+				"key42": GetHTTPMessage("key42"),
+				"key3":  GetHTTPMessage("key3"),
 			},
-			want: testutil.Ptr(GetResponseSnapshot("key42")),
+			want: testutil.Ptr(GetHTTPMessage("key42")),
 		},
 		{
 			name: "expired ttl",
@@ -50,10 +50,10 @@ func TestGet(t *testing.T) {
 				"key2": notExpiredTTL,
 				"key3": expiredTTL,
 			},
-			cache: map[string]domain.ResponseSnapshot{
-				"key1":  GetResponseSnapshot("key1"),
-				"key42": GetResponseSnapshot("key42"),
-				"key3":  GetResponseSnapshot("key3"),
+			cache: map[string]domain.HTTPMessage{
+				"key1":  GetHTTPMessage("key1"),
+				"key42": GetHTTPMessage("key42"),
+				"key3":  GetHTTPMessage("key3"),
 			},
 			want: nil,
 		},
@@ -65,10 +65,10 @@ func TestGet(t *testing.T) {
 				"key2": notExpiredTTL,
 				"key3": expiredTTL,
 			},
-			cache: map[string]domain.ResponseSnapshot{
-				"key1":  GetResponseSnapshot("key1"),
-				"key42": GetResponseSnapshot("key42"),
-				"key3":  GetResponseSnapshot("key3"),
+			cache: map[string]domain.HTTPMessage{
+				"key1":  GetHTTPMessage("key1"),
+				"key42": GetHTTPMessage("key42"),
+				"key3":  GetHTTPMessage("key3"),
 			},
 			want: nil,
 		},
@@ -80,10 +80,10 @@ func TestGet(t *testing.T) {
 				"key2": notExpiredTTL,
 				"key3": expiredTTL,
 			},
-			cache: map[string]domain.ResponseSnapshot{
-				"key1":  GetResponseSnapshot("key1"),
-				"key42": GetResponseSnapshot("key42"),
-				"key3":  GetResponseSnapshot("key3"),
+			cache: map[string]domain.HTTPMessage{
+				"key1":  GetHTTPMessage("key1"),
+				"key42": GetHTTPMessage("key42"),
+				"key3":  GetHTTPMessage("key3"),
 			},
 			want: nil,
 		},
@@ -96,7 +96,6 @@ func TestGet(t *testing.T) {
 				ttls:  tt.ttls,
 			}
 			got, err := r.Get(tt.key)
-
 			if err != nil {
 				t.Fatalf("want nil err, got: %v", err)
 			}
@@ -112,10 +111,10 @@ func TestSet(t *testing.T) {
 	ttl := ttlDelta * 100
 	r := New(int(ttl))
 	key := "key42"
-	snap := GetResponseSnapshot(key)
+	message := GetHTTPMessage(key)
 
 	startTime := time.Now().Unix()
-	r.Set(key, snap)
+	_ = r.Set(key, message)
 
 	gotTTL, ok := r.ttls[key]
 
@@ -133,7 +132,7 @@ func TestSet(t *testing.T) {
 		t.Fatal("not saving cache")
 	}
 
-	if !reflect.DeepEqual(snap, got) {
-		t.Fatalf("set: %+v, setted: %+v", snap, got)
+	if !reflect.DeepEqual(message, got) {
+		t.Fatalf("set: %+v, setted: %+v", message, got)
 	}
 }

@@ -13,13 +13,13 @@ func NewLoggerMiddleware(logger *slog.Logger, origin string) func(next http.Hand
 			next.ServeHTTP(w, r)
 			duration := time.Since(start)
 			logger.Info(
-				"Request",
-				"Method", r.Method,
-				"Path", r.URL,
-				"Query", r.URL.Query(),
-				"Duration", duration,
-				"Remote address", origin+r.URL.RequestURI(),
-				"User agent", r.UserAgent(),
+				"request",
+				"method", r.Method,
+				"path", r.URL,
+				"query", r.URL.Query(),
+				"duration", duration,
+				"remote_address", origin+r.URL.RequestURI(),
+				"user_agent", r.UserAgent(),
 			)
 		})
 	}
@@ -30,12 +30,11 @@ func NewPanicMiddleware(logger *slog.Logger) func(next http.Handler) http.Handle
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer func() {
 				if err := recover(); err != nil {
-					logger.Error("Panic", "Error", err)
+					logger.Error("Panic", "error", err)
 					http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 				}
 			}()
 			next.ServeHTTP(w, r)
-
 		})
 	}
 }

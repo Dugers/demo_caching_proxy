@@ -8,24 +8,27 @@ import (
 )
 
 type MockApp struct {
-	origin string
-	port   int
-	ttl    int
-	err    error
+	origin  string
+	port    int
+	ttl     int
+	err     error
+	timeout int
 }
 
-func (a *MockApp) Run(origin string, port, ttl int) error {
+func (a *MockApp) Run(origin string, port, ttl, timeout int) error {
 	a.origin = origin
 	a.port = port
 	a.ttl = ttl
+	a.timeout = timeout
 	return a.err
 }
 
 func TestParseArgs(t *testing.T) {
 	type Data struct {
-		origin *string
-		port   *int
-		ttl    *int
+		origin  *string
+		port    *int
+		ttl     *int
+		timeout *int
 	}
 	tests := []struct {
 		name    string
@@ -153,6 +156,50 @@ func TestParseArgs(t *testing.T) {
 			}),
 			wantErr: false,
 		},
+		{
+			name: "invalid timeout (small)",
+			input: Data{
+				origin:  testutil.Ptr("https://dummyjson.com"),
+				port:    testutil.Ptr(1),
+				timeout: testutil.Ptr(0),
+			},
+			want:    nil,
+			wantErr: true,
+		},
+		{
+			name: "invalid ttl (large)",
+			input: Data{
+				origin:  testutil.Ptr("https://dummyjson.com"),
+				port:    testutil.Ptr(1),
+				timeout: testutil.Ptr(101),
+			},
+			want:    nil,
+			wantErr: true,
+		},
+		{
+			name: "valid ttl (small)",
+			input: Data{
+				origin:  testutil.Ptr("https://dummyjson.com"),
+				port:    testutil.Ptr(1),
+				timeout: testutil.Ptr(1),
+			},
+			want: testutil.Ptr(Data{
+				timeout: testutil.Ptr(100),
+			}),
+			wantErr: false,
+		},
+		{
+			name: "valid ttl (large)",
+			input: Data{
+				origin:  testutil.Ptr("https://dummyjson.com"),
+				port:    testutil.Ptr(1),
+				timeout: testutil.Ptr(100),
+			},
+			want: testutil.Ptr(Data{
+				timeout: testutil.Ptr(100),
+			}),
+			wantErr: false,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -168,6 +215,9 @@ func TestParseArgs(t *testing.T) {
 			}
 			if tt.input.ttl != nil {
 				cliArgs = append(cliArgs, fmt.Sprintf("--ttl=%d", *tt.input.ttl))
+			}
+			if tt.input.timeout != nil {
+				cliArgs = append(cliArgs, fmt.Sprintf("--timeout=%d", *tt.input.timeout))
 			}
 
 			cmd.SetArgs(cliArgs)

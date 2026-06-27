@@ -79,12 +79,12 @@ func TestClearHopByHop(t *testing.T) {
 			for _, h := range tt.input {
 				headers[h] = []string(nil)
 			}
-			snap := domain.ResponseSnapshot{Headers: headers}
-			snap.ClearHopByHop()
+			message := domain.HTTPMessage{Headers: headers}
+			message.ClearHopByHop()
 
 			gotHeaders := make(map[string]struct{})
 
-			for h := range snap.Headers {
+			for h := range message.Headers {
 				gotHeaders[h] = struct{}{}
 			}
 

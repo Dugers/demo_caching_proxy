@@ -2,16 +2,17 @@ package server
 
 import (
 	"caching_proxy/internal/domain"
+	"context"
 	"log/slog"
-	"net/http"
 )
 
 type CacheService interface {
-	Get(URL string, method string) (*domain.ResponseSnapshot, error)
-	Set(snap domain.ResponseSnapshot) error
+	Get(URL string, method string) (*domain.HTTPMessage, error)
+	Set(message domain.HTTPMessage) error
+	Clear() error
 }
 type Client interface {
-	Do(req *http.Request) (*http.Response, error)
+	Do(reqMessage *domain.HTTPMessage, ctx context.Context) (*domain.HTTPMessage, error)
 }
 
 type Server struct {

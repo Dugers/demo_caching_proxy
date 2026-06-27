@@ -14,7 +14,7 @@ import (
 type Middleware func(http.Handler) http.Handler
 
 func Chain(h http.Handler, m ...Middleware) http.Handler {
-	for i := len(m) - 1; i > 0; i-- {
+	for i := len(m) - 1; i >= 0; i-- {
 		h = m[i](h)
 	}
 	return h
@@ -23,6 +23,8 @@ func Chain(h http.Handler, m ...Middleware) http.Handler {
 func (s *Server) SetupServer(origin string, port int) *http.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.NewHandle(origin))
+	mux.HandleFunc("DELETE /__clear", s.ClearHandler)
+	mux.HandleFunc("GET /__health", s.Health)
 
 	handler := Chain(
 		mux,

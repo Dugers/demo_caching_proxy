@@ -1,4 +1,4 @@
-version '2'
+version: '2'
 
 linters:
   default: standard
@@ -8,15 +8,16 @@ linters:
     - govet
     - staticcheck
     - unused
-    - ineffasing
-    - revire
+    - ineffassign
+    - revive
 
   settings:
-    revire:
-      - name: exported
-        disabled: true
-      - name: package-comments
-        disabled: true
+    revive:
+      rules:
+        - name: exported
+          disabled: true
+        - name: package-comments
+          disabled: true
 
 formatters:
   enable:

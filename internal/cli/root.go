@@ -8,7 +8,7 @@ import (
 )
 
 type App interface {
-	Run(origin string, port, ttl int) error
+	Run(origin string, port, ttl, timeout int) error
 }
 
 func checkURL(origin string) error {
@@ -28,7 +28,7 @@ func checkURL(origin string) error {
 }
 
 func New(app App) *cobra.Command {
-	var port, ttl int
+	var port, ttl, timeout int
 	var origin string
 
 	cmd := cobra.Command{
@@ -44,10 +44,13 @@ func New(app App) *cobra.Command {
 			if ttl <= 0 || ttl > 86400 {
 				return fmt.Errorf("invalid ttl")
 			}
+			if timeout <= 0 || timeout > 100 {
+				return fmt.Errorf("invalid timeout")
+			}
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return app.Run(origin, port, ttl)
+			return app.Run(origin, port, ttl, timeout)
 		},
 		SilenceErrors: true,
 	}
@@ -55,6 +58,7 @@ func New(app App) *cobra.Command {
 	cmd.Flags().IntVar(&port, "port", 0, "Port")
 	cmd.Flags().StringVar(&origin, "origin", "", "Origin URL")
 	cmd.Flags().IntVar(&ttl, "ttl", 60, "Cache TTL (sec)")
+	cmd.Flags().IntVar(&timeout, "timeout", 10, "Timeout for request to origin (sec)")
 
 	_ = cmd.MarkFlagRequired("port")
 	_ = cmd.MarkFlagRequired("origin")

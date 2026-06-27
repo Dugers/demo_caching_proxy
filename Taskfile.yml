@@ -17,7 +17,7 @@ tasks:
     desc: Run tests with coverage
     cmd: go test --cover ./...
   check:
-    decs: CI check
+    desc: CI check
     deps:
       - lint
       - fmt
